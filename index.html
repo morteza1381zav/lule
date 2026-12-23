@@ -21,21 +21,30 @@ canvas#map{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 .c{width:30px;height:30px;border-radius:50%;border:2px solid #fff5;padding:0;flex:none}
 .c.on{border:4px solid #fff;background-clip:padding-box}
 #done{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:15px;padding:12px 20px;background:var(--bg);white-space:nowrap}
-#msg{position:absolute;top:8px;right:8px;left:8px;background:#000c;font-size:12px;padding:8px;border-radius:8px;pointer-events:none}
+#msg{z-index:6;position:absolute;top:20px;right:8px;left:8px;background:#000c;font-size:12px;padding:8px;border-radius:8px;pointer-events:none}
 .sheet{position:fixed;inset:0;background:#0006;display:flex;align-items:flex-start;z-index:5}
 .sheet>div{background:var(--bg);width:100%;border-radius:0 0 14px 14px;padding:14px;display:flex;flex-direction:column;gap:10px}
 .sheet input[type=text]{font-size:16px;padding:10px;width:100%;border-radius:8px;border:1px solid #fff5;background:#fff;color:#000}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row>button{flex:1;font-size:15px;padding:12px}
 #card{position:absolute;bottom:10px;right:10px;left:10px;display:flex;gap:8px;align-items:center;background:var(--bg);padding:8px 10px;border-radius:12px;box-shadow:0 2px 8px #000a}
-#cardName{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#cardName{font-weight:bold;flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #card button{font-size:18px;width:44px;height:44px;padding:0}
 #done{bottom:74px}
+#credit{position:absolute;left:6px;top:4px;font-size:10px;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;pointer-events:none}
+#card{flex-direction:column;align-items:stretch}
+#cardTop{display:flex;gap:8px;align-items:center}
+#cardDesc{font-size:14px;line-height:1.8;white-space:pre-wrap;max-height:30vh;overflow:auto}
+.sheet{overflow:auto}
+.sheet>div{margin-bottom:auto}
+.sheet textarea,.sheet input[type=number],.sheet input[type=password]{font-size:16px;padding:9px;width:100%;border-radius:8px;border:1px solid #fff5;background:#fff;color:#000}
+.sheet input[type=range]{width:100%}
 [hidden]{display:none!important}
 </style>
 </head><body>
-<header><div id="info">در حال آوردن نقشه…</div><button id="undo">برگشت</button><button id="fit">کل نقشه</button><button id="more">پشتیبان</button><button id="pdf" class="on">PDF</button></header>
+<header><div id="info">در حال آوردن نقشه…</div><button id="mode">✎ ویرایش</button><button id="undo">برگشت</button><button id="fit">کل نقشه</button><button id="more">پشتیبان</button><button id="pdf" class="on">PDF</button></header>
 <main><canvas id="map"></canvas><div id="msg" hidden></div><button id="done" hidden>✔ پایان خط</button>
-<div id="card" hidden><span id="cardName"></span><button id="cEdit" aria-label="ویرایش">✎</button><button id="cDel" aria-label="حذف">🗑</button><button id="cClose" aria-label="بستن">✕</button></div></main>
+<div id="card" hidden><div id="cardTop"><span id="cardName"></span><button id="cEdit" aria-label="ویرایش">✎</button><button id="cDel" aria-label="حذف">🗑</button><button id="cClose" aria-label="بستن">✕</button></div><div id="cardDesc"></div></div>
+<div id="credit">درست شده توسط مرتضی</div></main>
 <div id="colors"></div>
 <nav>
 <button data-t="move" class="on"><i>✋</i>حرکت</button>
@@ -47,9 +56,16 @@ canvas#map{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 </nav>
 <div class="sheet" id="sheet" hidden><div>
 <label>اسم<input type="text" id="name" maxlength="40" placeholder="مثلاً زمین حاج علی"></label>
+<label>توضیحات (روی نقشه دیده نمی‌شود)<textarea id="desc" rows="3" maxlength="600"></textarea></label>
 <div class="row" id="editColors"></div>
+<label>سایز (۳ تا ۶۰، معمولی ۱۰)<input type="number" id="size" min="3" max="60" inputmode="numeric"></label>
+<label>پررنگی اسم: <b id="opVal"></b><input type="range" id="op" min="10" max="100" step="5"></label>
+<label><input type="checkbox" id="all"> همین سایز و پررنگی برای همه</label>
 <div class="row"><button class="on" id="ok">ثبت</button><button id="remove">حذف</button></div>
 </div></div>
+<div class="sheet" id="lock" hidden><div>
+<label>رمز ویرایش<input type="password" id="pass" autocomplete="off"></label>
+<div class="row"><button class="on" id="unlock">ورود</button><button id="lockClose">انصراف</button></div></div></div>
 <div class="sheet" id="backup" hidden><div>
 <div class="row"><button id="exp">ذخیره فایل پشتیبان</button></div>
 <label>بازیابی از فایل پشتیبان<input type="file" id="imp" accept=".json,application/json"></label>
@@ -64,6 +80,12 @@ const KEY='zaveh-draw';
 const valid=d=>d&&Array.isArray(d.items);
 try{const d=JSON.parse(localStorage.getItem(KEY));if(valid(d))data=d}catch(e){}
 const fa=n=>n.toLocaleString('fa-IR');
+const SIZE=10,OP=60;
+let editable=false;const boxes=new Map();
+const sizeOf=it=>it.size||data.defaults?.size||SIZE,opOf=it=>it.op||data.defaults?.op||OP;
+/* one size rule for screen and PDF: map pixels, with a floor so it stays visible when zoomed out */
+const radius=it=>Math.max(2*sizeOf(it)*view.z,.6*sizeOf(it));
+const lineW=it=>Math.max(.8*sizeOf(it)*view.z,.4*sizeOf(it));
 let msgT;function say(t,ms){$('msg').textContent=t;$('msg').hidden=false;clearTimeout(msgT);msgT=setTimeout(()=>$('msg').hidden=true,ms||4500)}
 
 function save(){data.t=Date.now();try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){say('⚠ ذخیره نشد؛ فایل پشتیبان بگیرید',8000)}}
@@ -71,7 +93,7 @@ navigator.storage?.persist?.();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 function download(name,blob){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 const img=new Image();let W=4128,H=5043,ready=false;
-img.onload=()=>{W=img.naturalWidth;H=img.naturalHeight;ready=true;fit();say('اول نقشه را با دو انگشت بزرگ کنید، بعد ابزار را انتخاب کنید')};
+img.onload=()=>{W=img.naturalWidth;H=img.naturalHeight;ready=true;fit();setMode(false)};
 img.onerror=()=>say('نقشه نیامد. صفحه را دوباره باز کنید.',60000);img.src='map.jpg';
 const fitZ=()=>Math.min(cv.clientWidth/W,cv.clientHeight/H);
 function fit(){view={x:W/2,y:H/2,z:fitZ()};draw()}
@@ -89,48 +111,67 @@ function symbol(g,type,x,y,c,k){const r=13*k;g.beginPath();g.arc(x,y,r,0,7);g.fi
 /* point halfway along a line, for its name */
 function middle(p){const L=p.slice(1).map((q,i)=>Math.hypot(q[0]-p[i][0],q[1]-p[i][1]));let h=L.reduce((a,b)=>a+b,0)/2;
   for(let i=0;i<L.length;i++){if(h<=L[i]){const u=h/(L[i]||1);return[p[i][0]+u*(p[i+1][0]-p[i][0]),p[i][1]+u*(p[i+1][1]-p[i][1])]}h-=L[i]}return p[0]}
+function anchor(it){return scr(it.type==='pipe'?middle(it.pts):it.pts[0])}
 function draw(){requestAnimationFrame(()=>{
   const r=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;if(cv.width!==Math.round(w*r)||cv.height!==Math.round(h*r)){cv.width=w*r;cv.height=h*r}
   cx.setTransform(r,0,0,r,0,0);cx.clearRect(0,0,w,h);if(!ready||!view)return;
   cx.imageSmoothingQuality='high';const[ox,oy]=scr([0,0]);cx.drawImage(img,ox,oy,W*view.z,H*view.z);
-  cx.lineCap=cx.lineJoin='round';
+  cx.lineCap=cx.lineJoin='round';boxes.clear();
   for(const it of [...data.items,...(draft?[draft]:[])]){if(it.type!=='pipe')continue;cx.beginPath();it.pts.forEach((p,i)=>{const[x,y]=scr(p);i?cx.lineTo(x,y):cx.moveTo(x,y)});
-    cx.strokeStyle=it.color==='#ffffff'?'#000':'#fff';cx.lineWidth=6.5;cx.stroke();cx.strokeStyle=it.color;cx.lineWidth=4;cx.stroke()}
-  if(draft)for(const p of draft.pts){const[x,y]=scr(p);cx.beginPath();cx.arc(x,y,5,0,7);cx.fillStyle=draft.color;cx.fill()}
-  for(const it of data.items){if(GLYPH[it.type]){const[x,y]=scr(it.pts[0]);symbol(cx,it.type,x,y,it.color,1)}
-    if(it===sel){const[x,y]=scr(it.type==='pipe'?middle(it.pts):it.pts[0]);cx.beginPath();cx.arc(x,y,19,0,7);cx.strokeStyle='#f2c230';cx.lineWidth=3;cx.stroke()}
-    if(it.name){const[x,y]=scr(it.type==='pipe'?middle(it.pts):it.pts[0]);cx.font='bold 12px Tahoma';cx.textAlign='center';cx.direction='rtl';const t=cx.measureText(it.name).width+8;
-      cx.fillStyle='#fffe';cx.fillRect(x-t/2,y+(it.type==='text'?-9:-34),t,18);cx.fillStyle='#000';cx.fillText(it.name,x,y+(it.type==='text'?4:-21))}}
+    const lw=lineW(it);cx.strokeStyle=it.color==='#ffffff'?'#000':'#fff';cx.lineWidth=lw*1.6;cx.stroke();cx.strokeStyle=it.color;cx.lineWidth=lw;cx.stroke()}
+  if(draft)for(const p of draft.pts){const[x,y]=scr(p);cx.beginPath();cx.arc(x,y,lineW(draft)*1.2,0,7);cx.fillStyle=draft.color;cx.fill()}
+  for(const it of data.items){if(GLYPH[it.type]){const[x,y]=scr(it.pts[0]);symbol(cx,it.type,x,y,it.color,radius(it)/13)}}
+  for(const it of data.items){const[x,y]=anchor(it);
+    if(it===sel){cx.beginPath();cx.arc(x,y,radius(it)+6,0,7);cx.strokeStyle='#f2c230';cx.lineWidth=3;cx.stroke()}
+    if(!it.name)continue;const fs=Math.max(2.6*sizeOf(it)*view.z,1.1*sizeOf(it));cx.font=`bold ${fs}px Tahoma`;cx.textAlign='center';cx.textBaseline='middle';cx.direction='rtl';
+    const tw=cx.measureText(it.name).width+fs*.6,th=fs*1.5,cy=it.type==='text'?y:y-(GLYPH[it.type]?radius(it):lineW(it))-th/2-2;
+    cx.globalAlpha=opOf(it)/100;cx.fillStyle='#fff';cx.fillRect(x-tw/2,cy-th/2,tw,th);cx.fillStyle='#000';cx.fillText(it.name,x,cy);cx.globalAlpha=1;
+    boxes.set(it,[x-tw/2,cy-th/2,tw,th])}
   const n=t=>fa(data.items.filter(i=>i.type===t).length);
   $('info').textContent=`لوله ${n('pipe')} · آبریز ${n('outlet')} · شیر ${n('valve')} · چندراهی ${n('junc')}`;
   $('done').hidden=!draft;
-  $('card').hidden=!sel;if(sel)$('cardName').textContent=TYPES[sel.type][0]+(sel.name?' : '+sel.name:' (بدون اسم)')})}
+  $('card').hidden=!sel;if(sel){$('cardName').textContent=TYPES[sel.type][0]+(sel.name?' : '+sel.name:' (بدون اسم)');$('cardDesc').textContent=sel.desc||'';$('cardDesc').hidden=!sel.desc}
+  $('cEdit').hidden=$('cDel').hidden=!editable})}
 
 function swatches(el,current,pick){el.replaceChildren(...COLORS.map(c=>{const b=document.createElement('button');b.className='c'+(c===current?' on':'');b.style.backgroundColor=c;b.setAttribute('aria-label','رنگ '+c);b.onclick=()=>{pick(c);swatches(el,c,pick)};return b}))}
 function showColors(){$('colors').hidden=!TYPES[tool];if(TYPES[tool])swatches($('colors'),color[tool],c=>{color[tool]=c;if(draft){draft.color=c;draw()}});draw()}
 const snapshot=()=>{hist.push(JSON.stringify(data.items));if(hist.length>60)hist.shift()};
 let picked,editing;
-function open(it){editing=it;picked=it.color;$('name').value=it.name;swatches($('editColors'),it.color,c=>picked=c);$('sheet').hidden=false;if(it.type==='text')$('name').focus()}
-function remove(it){snapshot();data.items=data.items.filter(i=>i!==it);sel=null;$('sheet').hidden=true;save();draw()}
+function open(it){if(!editable)return;editing=it;picked=it.color;$('name').value=it.name;$('desc').value=it.desc||'';$('size').value=sizeOf(it);$('op').value=opOf(it);$('opVal').textContent=fa(opOf(it))+'٪';$('all').checked=false;swatches($('editColors'),it.color,c=>picked=c);$('sheet').hidden=false;if(it.type==='text')$('name').focus()}
+function remove(it){if(!editable)return;snapshot();data.items=data.items.filter(i=>i!==it);sel=null;$('sheet').hidden=true;save();draw()}
 function cancel(){$('sheet').hidden=true;if(editing&&editing.type==='text'&&!editing.name){data.items=data.items.filter(i=>i!==editing);sel=null;save();draw()}}
-$('ok').onclick=()=>{snapshot();editing.name=$('name').value.trim();editing.color=picked;if(editing.type==='text'&&!editing.name)return cancel();$('sheet').hidden=true;save();draw()};
+$('ok').onclick=()=>{snapshot();editing.name=$('name').value.trim();editing.color=picked;editing.desc=$('desc').value.trim();
+  const size=Math.max(3,Math.min(60,Math.round(+$('size').value)||SIZE)),op=+$('op').value;editing.size=size;editing.op=op;
+  if($('all').checked){data.defaults={size,op};for(const i of data.items){i.size=size;i.op=op}}if(editing.type==='text'&&!editing.name)return cancel();$('sheet').hidden=true;save();draw()};
 $('remove').onclick=()=>remove(editing);
 $('sheet').onclick=e=>{if(e.target===$('sheet'))cancel()};
 $('cEdit').onclick=()=>sel&&open(sel);
 $('cDel').onclick=()=>{if(sel){remove(sel);say('حذف شد. اگر اشتباه بود «برگشت» را بزنید')}};
 $('cClose').onclick=()=>{sel=null;draw()};
+function setMode(on){finish();editable=on;sel=null;hist=on?hist:[];setTool('move');
+  document.querySelector('nav').hidden=!on;$('undo').hidden=!on;$('imp').parentElement.hidden=!on;$('mode').textContent=on?'👁 فقط دیدن':'✎ ویرایش';$('mode').className=on?'on':'';draw();
+  say(on?'حالت ویرایش روشن شد':'حالت فقط دیدن: روی هر چیز بزنید تا توضیحاتش بیاید')}
+const plain=t=>t.replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/ي/g,'ی').replace(/[\s\u200c-\u200f]/g,'');
+async function unlock(){const b=await crypto.subtle.digest('SHA-256',enc.encode(plain($('pass').value)));
+  if([...new Uint8Array(b)].map(v=>v.toString(16).padStart(2,'0')).join('')!=="abf3feee957a71f2743c036ec51ac63606c0affc1e5de7c97a89b41c72c04f2a")return say('رمز اشتباه است');
+  $('lock').hidden=true;$('pass').value='';setMode(true)}
+$('mode').onclick=()=>{if(editable)setMode(false);else{$('lock').hidden=false;$('pass').focus()}};
+$('unlock').onclick=unlock;$('pass').onkeydown=e=>{if(e.key==='Enter')unlock()};
+$('lockClose').onclick=()=>{$('lock').hidden=true;$('pass').value=''};
+$('op').oninput=e=>$('opVal').textContent=fa(+e.target.value)+'٪';
 $('more').onclick=()=>$('backup').hidden=false;
 $('bClose').onclick=()=>$('backup').hidden=true;
 $('exp').onclick=()=>download('zaveh-backup.json',new Blob([JSON.stringify(data)],{type:'application/json'}));
-$('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!valid(d)||!d.items.every(i=>TYPES[i.type]&&Array.isArray(i.pts)))throw 0;snapshot();data=d;sel=draft=null;save();draw();$('backup').hidden=true;say('بازیابی شد')}catch(x){say('این فایل پشتیبان نیست')}e.target.value=''};
-function hit(px,py){let best=null,bd=24;
-  for(const it of data.items){if(it.type==='pipe')continue;const[x,y]=scr(it.pts[0]),d=Math.hypot(x-px,y-py);if(d<bd){bd=d;best=it}}
-  if(!best){bd=16;for(const it of data.items)if(it.type==='pipe')for(let i=1;i<it.pts.length;i++){const d=segDist([px,py],scr(it.pts[i-1]),scr(it.pts[i]))[0];if(d<bd){bd=d;best=it}}}
+$('imp').onchange=async e=>{if(!editable)return;try{const d=JSON.parse(await e.target.files[0].text());if(!valid(d)||!d.items.every(i=>TYPES[i.type]&&Array.isArray(i.pts)))throw 0;snapshot();data=d;sel=draft=null;save();draw();$('backup').hidden=true;say('بازیابی شد')}catch(x){say('این فایل پشتیبان نیست')}e.target.value=''};
+function segDist(p,a,b){const L=(b[0]-a[0])**2+(b[1]-a[1])**2||1,u=Math.max(0,Math.min(1,((p[0]-a[0])*(b[0]-a[0])+(p[1]-a[1])*(b[1]-a[1]))/L));const q=[a[0]+u*(b[0]-a[0]),a[1]+u*(b[1]-a[1])];return[Math.hypot(p[0]-q[0],p[1]-q[1]),q]}
+function hit(px,py){for(const[it,[x,y,w,h]]of [...boxes].reverse())if(px>=x&&px<=x+w&&py>=y&&py<=y+h)return it;
+  let best=null,bd=Infinity;
+  for(const it of data.items){if(!GLYPH[it.type])continue;const[x,y]=scr(it.pts[0]),d=Math.hypot(x-px,y-py);if(d<Math.max(24,radius(it))&&d<bd){bd=d;best=it}}
+  if(!best){bd=18;for(const it of data.items)if(it.type==='pipe')for(let i=1;i<it.pts.length;i++){const d=segDist([px,py],scr(it.pts[i-1]),scr(it.pts[i]))[0];if(d<bd){bd=d;best=it}}}
   return best}
 
-function segDist(p,a,b){const L=(b[0]-a[0])**2+(b[1]-a[1])**2||1,u=Math.max(0,Math.min(1,((p[0]-a[0])*(b[0]-a[0])+(p[1]-a[1])*(b[1]-a[1]))/L));const q=[a[0]+u*(b[0]-a[0]),a[1]+u*(b[1]-a[1])];return[Math.hypot(p[0]-q[0],p[1]-q[1]),q]}
 function tap(px,py){if(!ready)return;const s=[px,py];
-  if(tool==='move'){sel=hit(px,py);draw();return}
+  if(!editable||tool==='move'){sel=hit(px,py);draw();return}
   /* snap onto an existing point, else onto a pipe, so branches connect */
   let p=world(px,py),bd=18;
   for(const it of data.items)for(const q of it.pts){const[x,y]=scr(q),d=Math.hypot(x-px,y-py);if(d<bd){bd=d;p=q}}
@@ -154,17 +195,18 @@ cv.onpointercancel=e=>ptr.delete(e.pointerId);
 cv.onwheel=e=>{e.preventDefault();if(view)zoomAt(view.z*Math.exp(-e.deltaY/300),...local(e))};
 
 const HINT={move:'با انگشت جابه‌جا و زوم کنید · برای ویرایش، روی هر چیز بزنید',pipe:'مسیر لوله را نقطه به نقطه بزنید، بعد «پایان خط»',outlet:'محل آبریز را بزنید',valve:'محل شیر فلکه را بزنید',junc:'محل چندراهی را بزنید',text:'هر جایی را که می‌خواهید اسم بگذارید بزنید'};
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{finish();sel=null;tool=b.dataset.t;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));showColors();say(HINT[tool])});
+function setTool(t){tool=t;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x.dataset.t===t));showColors()}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{finish();sel=null;setTool(b.dataset.t);say(HINT[tool])});
 $('undo').onclick=()=>{if(draft){draft.pts.pop();if(!draft.pts.length)draft=null}else if(hist.length){data.items=JSON.parse(hist.pop());save()}sel=null;draw()};
 $('fit').onclick=()=>ready&&fit();
 
 /* PDF: the map JPEG goes in untouched, lines and symbols are vectors */
 const enc=new TextEncoder();
-function makePdf(pw,ph,images,content){const parts=[],off=[];let n=0;
+function makePdf(pw,ph,images,content,alphas){const parts=[],off=[];let n=0;
   const add=b=>{if(typeof b==='string')b=enc.encode(b);parts.push(b);n+=b.length};
   const obj=(i,head,s)=>{off[i]=n;add(i+' 0 obj\n'+head+'\n');if(s){add('stream\n');add(s);add('\nendstream\n')}add('endobj\n')};
   add('%PDF-1.4\n');obj(1,'<</Type/Catalog/Pages 2 0 R>>');obj(2,'<</Type/Pages/Kids[3 0 R]/Count 1>>');
-  obj(3,`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${pw} ${ph}]/Resources<</XObject<<${images.map((m,i)=>`/I${i} ${i+5} 0 R`).join('')}>>>>/Contents 4 0 R>>`);
+  obj(3,`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${pw} ${ph}]/Resources<</XObject<<${images.map((m,i)=>`/I${i} ${i+5} 0 R`).join('')}>>/ExtGState<<${alphas.map(a=>`/A${a}<</ca ${a/100}>>`).join('')}>>>>/Contents 4 0 R>>`);
   const c=enc.encode(content);obj(4,`<</Length ${c.length}>>`,c);
   images.forEach((m,i)=>obj(i+5,`<</Type/XObject/Subtype/Image/Width ${m.w}/Height ${m.h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${m.data.length}>>`,m.data));
   const x=n,N=images.length+5;add(`xref\n0 ${N}\n0000000000 65535 f \n`+off.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<</Size ${N}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`);
@@ -177,14 +219,15 @@ async function buildPdf(){
   const map={w:W,h:H,data:new Uint8Array(await(await fetch('map.jpg')).arrayBuffer())},images=[map];
   let o=`0.5 0 0 0.5 0 0 cm 1 0 0 -1 0 ${H} cm\nq ${W} 0 0 ${-H} 0 ${H} cm /I0 Do Q\n1 J 1 j\n`;
   const P=a=>a.map((p,i)=>`${p[0].toFixed(1)} ${p[1].toFixed(1)} ${i?'l':'m'}`).join(' ');
-  for(const it of data.items)if(it.type==='pipe')o+=`${it.color==='#ffffff'?'0 0 0':'1 1 1'} RG 13 w ${P(it.pts)} S\n${rgb(it.color)} RG 8 w ${P(it.pts)} S\n`;
-  const marks=data.items.filter(i=>GLYPH[i.type]);
-  for(const it of data.items){let[x,y]=it.type==='pipe'?middle(it.pts):it.pts[0],k=1;
-    if(GLYPH[it.type]){for(const m of marks){const d=Math.hypot(m.pts[0][0]-x,m.pts[0][1]-y);if(d>0)k=Math.min(k,Math.max(.25,d/48))}
-      const r=22*k,st=dark(it.color)?'0 0 0':'1 1 1';
-      o+=`${rgb(it.color)} rg ${st} RG ${(3.5*k).toFixed(1)} w ${P(ring(x,y,r,48))} h B\n${(3.8*k).toFixed(1)} w `+GLYPH[it.type].map(l=>P(l.map(q=>[x+q[0]*r,y+q[1]*r]))+' S\n').join('')}
-    if(it.name){const m=await label(it.name),h=36*k,w=m.w*h/m.h,top=it.type==='text'?y-h/2:y-27*k-h;o+=`q ${w.toFixed(1)} 0 0 ${(-h).toFixed(1)} ${(x-w/2).toFixed(1)} ${(top+h).toFixed(1)} cm /I${images.length} Do Q\n`;images.push(m)}}
-  return makePdf(W/2,H/2,images,o)}
+  const alphas=new Set();
+  for(const it of data.items)if(it.type==='pipe'){const lw=.8*sizeOf(it);o+=`${it.color==='#ffffff'?'0 0 0':'1 1 1'} RG ${lw*1.6} w ${P(it.pts)} S\n${rgb(it.color)} RG ${lw} w ${P(it.pts)} S\n`}
+  for(const it of data.items){if(!GLYPH[it.type])continue;const[x,y]=it.pts[0],r=2*sizeOf(it),st=dark(it.color)?'0 0 0':'1 1 1';
+    o+=`${rgb(it.color)} rg ${st} RG ${(.16*r).toFixed(1)} w ${P(ring(x,y,r,48))} h B\n${(.17*r).toFixed(1)} w `+GLYPH[it.type].map(l=>P(l.map(q=>[x+q[0]*r,y+q[1]*r]))+' S\n').join('')}
+  const put=(m,x,top,w,h)=>{images.push(m);return`${w.toFixed(1)} 0 0 ${(-h).toFixed(1)} ${x.toFixed(1)} ${(top+h).toFixed(1)} cm /I${images.length-1} Do`};
+  for(const it of data.items){if(!it.name)continue;const[x,y]=it.type==='pipe'?middle(it.pts):it.pts[0],s=sizeOf(it),m=await label(it.name),h=3.9*s,w=m.w*h/m.h;
+    const top=it.type==='text'?y-h/2:y-(GLYPH[it.type]?2*s:.8*s)-h-2,a=opOf(it);alphas.add(a);o+=`q /A${a} gs ${put(m,x-w/2,top,w,h)} Q\n`}
+  {const m=await label('درست شده توسط مرتضی'),h=34,w=m.w*h/m.h;alphas.add(70);o+=`q /A70 gs ${put(m,12,H-h-12,w,h)} Q\n`}
+  return makePdf(W/2,H/2,images,o,[...alphas])}
 $('pdf').onclick=async()=>{finish();if(!ready)return;$('pdf').disabled=true;say('در حال ساختن PDF…',60000);
   try{download('نقشه لوله کشی زاوه.pdf',await buildPdf());say('PDF در پوشه Download ذخیره شد')}
   catch(e){say('ساخت PDF نشد: '+e.message,8000)}
